@@ -1,0 +1,109 @@
+---
+- name: Provision managed host (AlmaLinux) with Docker, kubectl, Helm, Minikube
+  hosts: managed
+  become: true
+  gather_facts: true
+
+  vars:
+    kube_version: "v1.37.0"
+    helm_version: "3.16.3"
+    minikube_version: "v1.39.0"
+
+  tasks:
+    - name: Install prerequisite packages
+      ansible.builtin.dnf:
+        name:
+          - ca-certificates
+          - curl
+          - tar
+          - gzip
+          - git
+          - jq
+          - conntrack-tools
+          - socat
+        state: present
+
+    # ---------------- Docker ----------------
+    - name: Add Docker CE repository
+      ansible.builtin.copy:
+        dest: /etc/yum.repos.d/docker-ce.repo
+        mode: "0644"
+        content: |
+          [docker-ce-stable]
+          name=Docker CE Stable - $basearch
+          baseurl=https://download.docker.com/linux/centos/$releasever/$basearch/stable
+          enabled=1
+          gpgcheck=1
+          gpgkey=https://download.docker.com/linux/centos/gpg
+
+    - name: Install Docker Engine and Compose plugin
+      ansible.builtin.dnf:
+        name:
+          - docker-ce
+          - docker-ce-cli
+          - containerd.io
+          - docker-compose-plugin
+        state: present
+
+    - name: Ensure Docker service is enabled and running
+      ansible.builtin.service:
+        name: docker
+        state: started
+        enabled: true
+
+    - name: Add xeron user to docker group
+      ansible.builtin.user:
+        name: xeron
+        groups: docker
+        append: true
+
+    # ---------------- kubectl ----------------
+    - name: Download kubectl
+      ansible.builtin.get_url:
+        url: "https://dl.k8s.io/release/{{ kube_version }}/bin/linux/amd64/kubectl"
+        dest: /usr/local/bin/kubectl
+        mode: "0755"
+        checksum: "sha256:{{ lookup('url', 'https://dl.k8s.io/release/' ~ kube_version ~ '/bin/linux/amd64/kubectl.sha256') }}"
+
+    # ---------------- Helm ----------------
+    - name: Download Helm tarball
+      ansible.builtin.get_url:
+        url: "https://get.helm.sh/helm-v{{ helm_version }}-linux-amd64.tar.gz"
+        dest: /tmp/helm.tar.gz
+        mode: "0644"
+
+    - name: Extract Helm tarball
+      ansible.builtin.unarchive:
+        src: /tmp/helm.tar.gz
+        dest: /tmp
+        remote_src: true
+        creates: /tmp/linux-amd64/helm
+
+    - name: Install Helm binary
+      ansible.builtin.copy:
+        src: /tmp/linux-amd64/helm
+        dest: /usr/local/bin/helm
+        mode: "0755"
+        remote_src: true
+
+    # ---------------- Minikube ----------------
+    - name: Download Minikube
+      ansible.builtin.get_url:
+        url: "https://storage.googleapis.com/minikube/releases/{{ minikube_version }}/minikube-linux-amd64"
+        dest: /usr/local/bin/minikube
+        mode: "0755"
+
+    # ---------------- Verify ----------------
+    - name: Verify installed tool versions
+      ansible.builtin.command: "{{ item }}"
+      changed_when: false
+      loop:
+        - /usr/bin/docker --version
+        - /usr/local/bin/kubectl version --client
+        - /usr/local/bin/helm version --short
+        - /usr/local/bin/minikube version
+      register: version_check
+
+    - name: Show versions
+      ansible.builtin.debug:
+        msg: "{{ version_check.results | map(attribute='stdout') | list }}"
