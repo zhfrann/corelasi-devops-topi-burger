@@ -1,4 +1,14 @@
-FROM python:3.12-slim
+FROM python:3.12-slim AS builder
+
+COPY corelasi-backend/requirements.lock /tmp/requirements.lock
+RUN python -m venv /opt/venv \
+    && /opt/venv/bin/python -m pip install --no-cache-dir -r /tmp/requirements.lock \
+    && /opt/venv/bin/python -m pip check
+
+FROM python:3.12-slim AS runtime
+
+COPY --from=builder /opt/venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -10,12 +20,9 @@ RUN groupadd --gid 1000 corelasi \
 
 WORKDIR /app
 
-COPY corelasi-backend/requirements.lock /tmp/requirements.lock
-RUN python -m pip install --no-cache-dir --requirement /tmp/requirements.lock
-
-COPY --chown=corelasi:corelasi corelasi-backend/ /app/
-RUN mkdir -p /app/logs /app/media /app/staticfiles \
-    && chown -R corelasi:corelasi /app
+COPY corelasi-backend/ /app/
+RUN mkdir -p logs media staticfiles \
+    && chown -R corelasi:corelasi logs media staticfiles
 
 USER corelasi
 
